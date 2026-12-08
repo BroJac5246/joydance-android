@@ -174,7 +174,8 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
 
     private fun refreshControllers() {
         val updated = inputManager.inputDeviceIds
-            .mapNotNull { InputDevice.getDevice(it) }
+            .map { InputDevice.getDevice(it) }
+            .filterNotNull()
             .filter { device ->
                 !device.isVirtual &&
                     (device.supportsSource(InputDevice.SOURCE_GAMEPAD) ||
