@@ -2,6 +2,12 @@
 
 ![image](https://user-images.githubusercontent.com/96280/163298419-6279f338-069e-4302-971f-b9d2e5fc9f7a.png)
 
+## Android app (experimental)
+
+The `android/` directory contains an early native Android input-test app. Open that directory in Android Studio and run the app on a physical Android phone. Pair a Joy-Con in the phone's Bluetooth settings, then select it in JoyDance to inspect button and stick events.
+
+This prototype uses Android's standard game-controller input APIs. It does not yet read the Joy-Con's raw Bluetooth motion-sensor reports, so motion tracking and game pairing are not implemented.
+
 ## Demo
 https://youtu.be/f_1IkUHFdH8
 
