@@ -257,7 +257,7 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
             Build.VERSION.SDK_INT_FULL < ANDROID_HID_API_37_2
         ) {
             hidStatus =
-                "This prototype needs Android 17 Extension 2 or newer for live HID report events."
+                "This prototype needs Android 17 API 37.2 or newer for live HID report events."
             return
         }
 

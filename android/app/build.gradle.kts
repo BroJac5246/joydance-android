@@ -5,8 +5,11 @@ plugins {
 
 android {
     namespace = "com.brojac5246.joydance"
-    compileSdk = 37
-    compileSdkExtension = 2
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         applicationId = "com.brojac5246.joydance"
