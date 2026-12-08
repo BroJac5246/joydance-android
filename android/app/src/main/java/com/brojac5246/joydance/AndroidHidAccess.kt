@@ -56,7 +56,7 @@ class AndroidHidAccess(
                 if (!hidManager.canEnumerateDevices()) {
                     onStateChanged(
                         "Android has not granted JoyDance access to HID devices. " +
-                            "Use the button to request access.",
+                            "Enable HID access for JoyDance in Settings > Special app access, then scan again.",
                         emptyList(),
                     )
                     return@execute

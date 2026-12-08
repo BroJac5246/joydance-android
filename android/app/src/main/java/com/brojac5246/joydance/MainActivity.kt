@@ -1,6 +1,5 @@
 package com.brojac5246.joydance
 
-import android.content.pm.PackageManager
 import android.hardware.input.InputManager
 import android.os.Build
 import android.os.Bundle
@@ -33,8 +32,6 @@ import androidx.compose.ui.unit.dp
 import com.brojac5246.joydance.ui.theme.JoyDanceTheme
 import java.util.Locale
 
-private const val ACCESS_HID_PERMISSION = "android.permission.ACCESS_HID"
-private const val ACCESS_HID_REQUEST_CODE = 2401
 private const val ANDROID_HID_API = 37
 private const val ANDROID_HID_API_37_2 = 37 * 100_000 + 2
 
@@ -61,6 +58,7 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
     private var hidStatus by mutableStateOf("Raw HID motion input requires Android 17.")
     private var hidControllers by mutableStateOf<List<HidControllerSnapshot>>(emptyList())
     private var hidAccess: AndroidHidAccess? = null
+    private var hidScanRequested = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -134,11 +132,11 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
                                 )
                                 Text(hidStatus, style = MaterialTheme.typography.bodyMedium)
                                 Button(onClick = ::requestHidAccess) {
-                                    Text("Grant HID access and scan")
+                                    Text("Check HID access and scan")
                                 }
                                 Text(
-                                    "The Android system may ask you to allow JoyDance to access " +
-                                        "connected HID devices. Each Joy-Con stays separate.",
+                                    "If access is disabled, allow JoyDance in Android Settings " +
+                                        "under Special app access, then return here. Each Joy-Con stays separate.",
                                     style = MaterialTheme.typography.bodySmall,
                                 )
                             }
@@ -173,6 +171,7 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
     override fun onResume() {
         super.onResume()
         refreshControllers()
+        if (hidScanRequested) startHidAccess()
     }
 
     override fun onDestroy() {
@@ -221,34 +220,13 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
         return super.onGenericMotionEvent(event)
     }
 
-    @Suppress("DEPRECATION")
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<String>,
-        grantResults: IntArray,
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == ACCESS_HID_REQUEST_CODE) {
-            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-                startHidAccess()
-            } else {
-                hidStatus = "HID access was not granted. Buttons and sticks remain available."
-            }
-        }
-    }
-
     private fun requestHidAccess() {
         if (Build.VERSION.SDK_INT < ANDROID_HID_API) {
             hidStatus = "Raw HID reports require Android 17 (API 37) or newer."
             return
         }
-
-        if (checkSelfPermission(ACCESS_HID_PERMISSION) == PackageManager.PERMISSION_GRANTED) {
-            startHidAccess()
-        } else {
-            @Suppress("DEPRECATION")
-            requestPermissions(arrayOf(ACCESS_HID_PERMISSION), ACCESS_HID_REQUEST_CODE)
-        }
+        hidScanRequested = true
+        startHidAccess()
     }
 
     private fun startHidAccess() {
