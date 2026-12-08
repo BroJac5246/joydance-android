@@ -1,5 +1,6 @@
 package com.brojac5246.joydance
 
+import android.content.pm.PackageManager
 import android.hardware.input.InputManager
 import android.os.Build
 import android.os.Bundle
@@ -7,9 +8,11 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -22,18 +25,21 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.brojac5246.joydance.ui.theme.JoyDanceTheme
 import java.util.Locale
 
 private const val ANDROID_HID_API = 37
 private const val ANDROID_HID_API_37_2 = 37 * 100_000 + 2
+private const val ACCESS_LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
 
 private data class ControllerInfo(
     val id: Int,
@@ -59,9 +65,31 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
     private var hidControllers by mutableStateOf<List<HidControllerSnapshot>>(emptyList())
     private var hidAccess: AndroidHidAccess? = null
     private var hidScanRequested = false
+    private var consoleAddress by mutableStateOf("")
+    private var pairingStatuses by mutableStateOf<Map<String, String>>(emptyMap())
+    private var pendingPairingRequest: Pair<String, String>? = null
+    private lateinit var pairingClient: FastPairingClient
+    private val localNetworkPermissionRequest =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val request = pendingPairingRequest
+            pendingPairingRequest = null
+            if (request != null) {
+                if (granted) {
+                    pairingClient.connect(request.first, request.second)
+                } else {
+                    setPairingStatus(
+                        request.first,
+                        "Pairing blocked: allow JoyDance local network access in Android Settings, then retry.",
+                    )
+                }
+            }
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pairingClient = FastPairingClient { deviceId, status ->
+            runOnUiThread { setPairingStatus(deviceId, status) }
+        }
         inputManager = getSystemService(INPUT_SERVICE) as InputManager
         refreshControllers()
         inputManager.registerInputDeviceListener(this, null)
@@ -82,8 +110,7 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
                                 Text("JoyDance", style = MaterialTheme.typography.headlineMedium)
                                 Text(
                                     "Pair original Joy-Cons in Android Bluetooth settings. " +
-                                        "This prototype tests buttons, sticks, and raw motion reports " +
-                                        "from multiple controllers.",
+                                        "Fast pairing and multi-controller HID diagnostics are experimental.",
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
                                 Text(
@@ -127,6 +154,24 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Spacer(Modifier.height(4.dp))
                                 Text(
+                                    "Fast console pairing",
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                                OutlinedTextField(
+                                    value = consoleAddress,
+                                    onValueChange = { consoleAddress = it },
+                                    label = { Text("Console private IP address") },
+                                    placeholder = { Text("192.168.1.20") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Text(
+                                    "Open Just Dance's phone pairing screen. Enter the console's " +
+                                        "private IP address; phone and console must be on the same Wi-Fi/LAN.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                                Text(
                                     "Raw Joy-Con HID motion",
                                     style = MaterialTheme.typography.titleMedium,
                                 )
@@ -159,6 +204,28 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
                                         device.lastReport,
                                         style = MaterialTheme.typography.bodySmall,
                                     )
+                                    val pairingStatus = pairingStatuses[device.uniqueId]
+                                    if (pairingStatus != null) {
+                                        Text(
+                                            "Fast pairing: $pairingStatus",
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                    }
+                                    val pairingActive =
+                                        pairingStatus?.startsWith("Connecting") == true ||
+                                            pairingStatus?.startsWith("Connected;") == true ||
+                                            pairingStatus?.startsWith("Connected to") == true
+                                    Button(
+                                        onClick = {
+                                            if (pairingActive) {
+                                                pairingClient.disconnect(device.uniqueId)
+                                            } else {
+                                                connectJoyConToConsole(device.uniqueId)
+                                            }
+                                        },
+                                    ) {
+                                        Text(if (pairingActive) "Disconnect" else "Pair with console")
+                                    }
                                 }
                             }
                         }
@@ -177,6 +244,7 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
     override fun onDestroy() {
         inputManager.unregisterInputDeviceListener(this)
         hidAccess?.close()
+        pairingClient.close()
         super.onDestroy()
     }
 
@@ -229,6 +297,31 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
         startHidAccess()
     }
 
+    private fun connectJoyConToConsole(deviceId: String) {
+        val address = consoleAddress.trim()
+        if (!isPrivateIpv4Address(address)) {
+            setPairingStatus(
+                deviceId,
+                "Pairing failed: enter the console's private IPv4 address (for example 192.168.1.20).",
+            )
+            return
+        }
+
+        if (
+            Build.VERSION.SDK_INT >= ANDROID_HID_API &&
+            checkSelfPermission(ACCESS_LOCAL_NETWORK_PERMISSION) != PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingPairingRequest = deviceId to address
+            localNetworkPermissionRequest.launch(ACCESS_LOCAL_NETWORK_PERMISSION)
+            return
+        }
+        pairingClient.connect(deviceId, address)
+    }
+
+    private fun setPairingStatus(deviceId: String, status: String) {
+        pairingStatuses = pairingStatuses + (deviceId to status)
+    }
+
     private fun startHidAccess() {
         if (
             Build.VERSION.SDK_INT < ANDROID_HID_API ||
@@ -243,6 +336,11 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
         hidAccess = AndroidHidAccess(this) { status, devices ->
             runOnUiThread {
                 hidStatus = status
+                val connectedIds = devices.mapTo(mutableSetOf()) { it.uniqueId }
+                (hidControllers.map { it.uniqueId } - connectedIds).forEach { removedId ->
+                    pairingClient.disconnect(removedId)
+                    pairingStatuses = pairingStatuses - removedId
+                }
                 hidControllers = devices
             }
         }.also { it.start() }

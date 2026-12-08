@@ -4,9 +4,9 @@
 
 ## Android app (experimental)
 
-The `android/` directory contains a native Android input and raw-HID prototype. Open that directory in Android Studio with support for AGP 9.5.0, then install the Android 17 API 37.2 SDK platform. Run it on a physical Android 17 device. The build targets API 37.2 for Android's public HID report listener API; minimum SDK remains 26, but raw Joy-Con motion requires Android 17 API 37.2 or later.
+The `android/` directory contains a native Android HID and Fast pairing prototype. Open that directory in Android Studio with support for AGP 9.5.0, then install the Android 17 API 37.2 SDK platform. Run it on a physical Android 17 device. The build targets API 37.2 for Android's public HID report listener API; minimum SDK remains 26, but raw Joy-Con motion requires Android 17 API 37.2 or later.
 
-Pair multiple original Joy-Cons in Android Bluetooth settings, launch JoyDance, and tap **Check HID access and scan**. If access is disabled, enable HID access for JoyDance under Android Settings > Special app access, then return to the app; it rechecks access when resumed. The app lists each Joy-Con separately and shows its raw input report and decoded motion values. Buttons, sticks, pairing to a game, and scoring are still experimental/not implemented in the Android app.
+Pair one or more original Joy-Cons in Android Bluetooth settings, launch JoyDance, and tap **Check HID access and scan**. If access is disabled, enable HID access for JoyDance under Android Settings > Special app access, then return to the app; it rechecks access when resumed. For each controller, enter the console's private IPv4 address, open Just Dance's phone pairing screen, grant local-network access when Android prompts, then tap **Pair with console**. Each Joy-Con opens its own Fast-mode connection to the console. The app currently verifies the Just Dance connection handshake; motion processing, gameplay input, and scoring are not implemented yet.
 
 ## Demo
 https://youtu.be/f_1IkUHFdH8
