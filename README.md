@@ -4,9 +4,9 @@
 
 ## Android app (experimental)
 
-The `android/` directory contains an early native Android input-test app. Open that directory in Android Studio and run the app on a physical Android phone. Pair a Joy-Con in the phone's Bluetooth settings, then select it in JoyDance to inspect button and stick events.
+The `android/` directory contains a native Android input and raw-HID prototype. Open that directory in a current Android Studio and run it on a physical Android 17 device. The build targets API 37 Extension 2 for Android's public HID report listener API; minimum SDK remains 26, but raw Joy-Con motion requires Android 17 Extension 2 or later.
 
-This prototype uses Android's standard game-controller input APIs. It does not yet read the Joy-Con's raw Bluetooth motion-sensor reports, so motion tracking and game pairing are not implemented.
+Pair multiple original Joy-Cons in Android Bluetooth settings, launch JoyDance, and tap **Grant HID access and scan**. Approve the system HID permission when prompted. The app lists each Joy-Con separately and shows its raw input report and decoded motion values. Buttons, sticks, pairing to a game, and scoring are still experimental/not implemented in the Android app.
 
 ## Demo
 https://youtu.be/f_1IkUHFdH8

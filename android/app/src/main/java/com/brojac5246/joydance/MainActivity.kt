@@ -1,6 +1,8 @@
 package com.brojac5246.joydance
 
+import android.content.pm.PackageManager
 import android.hardware.input.InputManager
+import android.os.Build
 import android.os.Bundle
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -30,6 +33,11 @@ import androidx.compose.ui.unit.dp
 import com.brojac5246.joydance.ui.theme.JoyDanceTheme
 import java.util.Locale
 
+private const val ACCESS_HID_PERMISSION = "android.permission.ACCESS_HID"
+private const val ACCESS_HID_REQUEST_CODE = 2401
+private const val ANDROID_HID_API = 37
+private const val ANDROID_HID_API_37_2 = 37 * 100_000 + 2
+
 private data class ControllerInfo(
     val id: Int,
     val name: String,
@@ -37,11 +45,22 @@ private data class ControllerInfo(
     val axes: List<String>,
 )
 
+data class HidControllerSnapshot(
+    val uniqueId: String,
+    val name: String,
+    val productId: Int,
+    val reportCount: Long = 0,
+    val lastReport: String = "Waiting for input reports",
+)
+
 class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
     private lateinit var inputManager: InputManager
     private var controllers by mutableStateOf<List<ControllerInfo>>(emptyList())
     private var selectedDeviceId by mutableStateOf<Int?>(null)
     private var lastInput by mutableStateOf("No controller input received yet.")
+    private var hidStatus by mutableStateOf("Raw HID motion input requires Android 17.")
+    private var hidControllers by mutableStateOf<List<HidControllerSnapshot>>(emptyList())
+    private var hidAccess: AndroidHidAccess? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,69 +72,98 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
         setContent {
             JoyDanceTheme {
                 Scaffold(modifier = Modifier.fillMaxSize()) { insets ->
-                    Column(
+                    LazyColumn(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(insets)
                             .padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Text("JoyDance", style = MaterialTheme.typography.headlineMedium)
-                        Text(
-                            "Input test: pair a Joy-Con in Android Bluetooth settings, " +
-                                "then select it below. Keep this screen open and press buttons " +
-                                "or move the stick.",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-
-                        Text("Connected controllers", style = MaterialTheme.typography.titleMedium)
-                        if (controllers.isEmpty()) {
-                            Text("No game controller detected. Pair the Joy-Con, then return here.")
-                        } else {
-                            LazyColumn(
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text("JoyDance", style = MaterialTheme.typography.headlineMedium)
+                                Text(
+                                    "Pair original Joy-Cons in Android Bluetooth settings. " +
+                                        "This prototype tests buttons, sticks, and raw motion reports " +
+                                        "from multiple controllers.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                Text(
+                                    "Android controller input",
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                                if (controllers.isEmpty()) {
+                                    Text("No game controller detected.")
+                                }
+                            }
+                        }
+                        items(controllers, key = { "input-${it.id}" }) { controller ->
+                            Card(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .weight(1f, fill = false),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    .clickable { selectedDeviceId = controller.id },
                             ) {
-                                items(controllers, key = { it.id }) { controller ->
-                                    Card(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { selectedDeviceId = controller.id },
-                                    ) {
-                                        Column(Modifier.padding(12.dp)) {
-                                            Text(
-                                                controller.name,
-                                                style = MaterialTheme.typography.titleSmall,
-                                            )
-                                            Text(
-                                                "ID ${controller.id} · ${controller.sources}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                            )
-                                            Text(
-                                                "Axes: ${controller.axes.ifEmpty { listOf("none reported") }.joinToString()}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                            )
-                                        }
+                                Column(
+                                    Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        controller.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                    )
+                                    Text(
+                                        "ID ${controller.id} · ${controller.sources}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                    Text(
+                                        "Axes: ${controller.axes.ifEmpty { listOf("none reported") }.joinToString()}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                    if (controller.id == selectedDeviceId) {
+                                        Text(lastInput, style = MaterialTheme.typography.bodySmall)
                                     }
                                 }
                             }
                         }
-
-                        val selected = controllers.firstOrNull { it.id == selectedDeviceId }
-                        Text(
-                            "Selected: ${selected?.name ?: "none"}",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        Text(lastInput, style = MaterialTheme.typography.bodyMedium)
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "This test reports Android game-controller events (buttons and " +
-                                "sticks). It does not yet read the Joy-Con's raw Bluetooth " +
-                                "motion-sensor reports.",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    "Raw Joy-Con HID motion",
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                                Text(hidStatus, style = MaterialTheme.typography.bodyMedium)
+                                Button(onClick = ::requestHidAccess) {
+                                    Text("Grant HID access and scan")
+                                }
+                                Text(
+                                    "The Android system may ask you to allow JoyDance to access " +
+                                        "connected HID devices. Each Joy-Con stays separate.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                        items(hidControllers, key = { "hid-${it.uniqueId}" }) { device ->
+                            Card(Modifier.fillMaxWidth()) {
+                                Column(
+                                    Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(device.name, style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        "Product 0x%04X · %s reports".format(
+                                            device.productId,
+                                            device.reportCount,
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                    Text(
+                                        device.lastReport,
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -129,6 +177,7 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
 
     override fun onDestroy() {
         inputManager.unregisterInputDeviceListener(this)
+        hidAccess?.close()
         super.onDestroy()
     }
 
@@ -170,6 +219,55 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
             return true
         }
         return super.onGenericMotionEvent(event)
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == ACCESS_HID_REQUEST_CODE) {
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                startHidAccess()
+            } else {
+                hidStatus = "HID access was not granted. Buttons and sticks remain available."
+            }
+        }
+    }
+
+    private fun requestHidAccess() {
+        if (Build.VERSION.SDK_INT < ANDROID_HID_API) {
+            hidStatus = "Raw HID reports require Android 17 (API 37) or newer."
+            return
+        }
+
+        if (checkSelfPermission(ACCESS_HID_PERMISSION) == PackageManager.PERMISSION_GRANTED) {
+            startHidAccess()
+        } else {
+            @Suppress("DEPRECATION")
+            requestPermissions(arrayOf(ACCESS_HID_PERMISSION), ACCESS_HID_REQUEST_CODE)
+        }
+    }
+
+    private fun startHidAccess() {
+        if (
+            Build.VERSION.SDK_INT < ANDROID_HID_API ||
+            Build.VERSION.SDK_INT_FULL < ANDROID_HID_API_37_2
+        ) {
+            hidStatus =
+                "This prototype needs Android 17 Extension 2 or newer for live HID report events."
+            return
+        }
+
+        hidAccess?.close()
+        hidAccess = AndroidHidAccess(this) { status, devices ->
+            runOnUiThread {
+                hidStatus = status
+                hidControllers = devices
+            }
+        }.also { it.start() }
     }
 
     private fun refreshControllers() {
