@@ -1,4 +1,7 @@
-# JoyDance
+> [!NOTE]
+> This repo is under development and is experimental. It was created with GitHub Copilot to reimplement the original JoyDance logic in Kotlin on Android 17+. No builds are currently published, but you can build manually in Android Studio. So far, the app can connect to Joy-Cons using the ACCESS_HID permission on Android 17+, connect to a console with a provided IP address, and send motion data. Connection and scoring reliabliity vary. Pull requests are welcome, but understand I have limited AI credits. This project is not affiliated with or endorsed by redphx.
+
+# JoyDance-Android
 
 ![image](https://user-images.githubusercontent.com/96280/163298419-6279f338-069e-4302-971f-b9d2e5fc9f7a.png)
 
