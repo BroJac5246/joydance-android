@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit
 class AndroidHidAccess(
     context: Context,
     private val onStateChanged: (String, List<HidControllerSnapshot>) -> Unit,
+    private val onMotionSamples: (String, List<JoyConAcceleration>) -> Unit,
 ) {
     private val manager = context.getSystemService(HidManager::class.java)
     private val executor: ScheduledExecutorService =
@@ -150,7 +151,12 @@ class AndroidHidAccess(
             val dataBuffer = report.data.duplicate()
             val data = ByteArray(dataBuffer.remaining())
             dataBuffer.get(data)
-            val preview = JoyConReportParser.reportPreview(report.reportId, data)
+            val isLeft = deviceProductIsLeft(id)
+            val motions = JoyConReportParser.motionSamples(report.reportId, data, isLeft)
+            val preview = JoyConReportParser.reportPreview(report.reportId, data, isLeft)
+            if (motions.isNotEmpty()) {
+                onMotionSamples(id, motions.map { it.scoringAcceleration })
+            }
             val now = System.nanoTime()
 
             val snapshot = snapshots[id] ?: return
@@ -251,8 +257,12 @@ class AndroidHidAccess(
         onStateChanged(status, connected)
     }
 
+    private fun deviceProductIsLeft(id: String): Boolean =
+        devices[id]?.productId == JOYCON_LEFT_PRODUCT_ID
+
     private companion object {
         const val JOYCON_VENDOR_ID = 0x057E
-        val JOYCON_PRODUCT_IDS = setOf(0x2006, 0x2007)
+        const val JOYCON_LEFT_PRODUCT_ID = 0x2006
+        val JOYCON_PRODUCT_IDS = setOf(JOYCON_LEFT_PRODUCT_ID, 0x2007)
     }
 }

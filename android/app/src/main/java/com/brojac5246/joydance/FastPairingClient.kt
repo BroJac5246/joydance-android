@@ -51,6 +51,15 @@ class FastPairingClient(
 
         @Volatile
         var handshakeTimeout: ScheduledFuture<*>? = null
+
+        @Volatile
+        var scoringFlush: ScheduledFuture<*>? = null
+
+        @Volatile
+        var scoringEnabled = false
+
+        val scoringLock = Any()
+        val scoringBuffer = ScoringDataBuffer()
     }
 
     private val sessions = ConcurrentHashMap<String, Session>()
@@ -139,9 +148,19 @@ class FastPairingClient(
 
     fun disconnect(deviceId: String) = disconnect(deviceId, publishStatus = true)
 
+    fun addMotionSamples(deviceId: String, samples: List<JoyConAcceleration>) {
+        val session = sessions[deviceId] ?: return
+        synchronized(session.scoringLock) {
+            if (session.scoringEnabled && isCurrent(session)) {
+                session.scoringBuffer.addAll(samples)
+            }
+        }
+    }
+
     private fun disconnect(deviceId: String, publishStatus: Boolean) {
         val session = sessions.remove(deviceId)
         session?.handshakeTimeout?.cancel(true)
+        stopScoring(session)
         session?.socket?.close(1000, "Disconnected by user")
         if (publishStatus) onStateChanged(deviceId, "Disconnected.")
     }
@@ -159,9 +178,10 @@ class FastPairingClient(
         webSocket: WebSocket,
         message: JSONObject,
     ) {
-        when (message.optString("__class")) {
+        val payload = message.optJSONObject("root") ?: message
+        when (payload.optString("__class")) {
             "JD_PhoneDataCmdHandshakeContinue" -> {
-                val phoneId = message.opt("phoneID")
+                val phoneId = payload.opt("phoneID")
                     ?: throw JSONException("Handshake response is missing phoneID")
                 if (phoneId == JSONObject.NULL) {
                     throw JSONException("Handshake response has an empty phoneID")
@@ -170,7 +190,7 @@ class FastPairingClient(
             }
 
             "JD_PhoneDataCmdSyncEnd" -> {
-                val phoneId = message.opt("phoneID")
+                val phoneId = payload.opt("phoneID")
                     ?: throw JSONException("Sync response is missing phoneID")
                 if (phoneId == JSONObject.NULL) {
                     throw JSONException("Sync response has an empty phoneID")
@@ -179,6 +199,72 @@ class FastPairingClient(
                 session.handshakeTimeout?.cancel(false)
                 onStateChanged(session.deviceId, "Connected to Just Dance.")
             }
+
+            "JD_EnableAccelValuesSending_ConsoleCommandData" -> startScoring(session)
+            "JD_DisableAccelValuesSending_ConsoleCommandData" -> {
+                stopScoring(session)
+                if (isCurrent(session)) {
+                    onStateChanged(session.deviceId, "Connected to Just Dance. Scoring paused.")
+                }
+            }
+        }
+    }
+
+    private fun startScoring(session: Session) {
+        synchronized(session.scoringLock) {
+            if (!isCurrent(session) || session.scoringEnabled) return
+            session.scoringBuffer.reset()
+            session.scoringEnabled = true
+            session.scoringFlush = timeoutExecutor.scheduleAtFixedRate(
+                { flushScoringData(session) },
+                SCORING_FRAME_MILLIS,
+                SCORING_FRAME_MILLIS,
+                TimeUnit.MILLISECONDS,
+            )
+            onStateChanged(session.deviceId, "Connected to Just Dance. Sending scoring motion.")
+        }
+    }
+
+    private fun stopScoring(session: Session?) {
+        if (session == null) return
+        synchronized(session.scoringLock) {
+            session.scoringEnabled = false
+            session.scoringFlush?.cancel(false)
+            session.scoringFlush = null
+            session.scoringBuffer.clear()
+        }
+    }
+
+    private fun flushScoringData(session: Session) {
+        val batch = synchronized(session.scoringLock) {
+            if (!session.scoringEnabled || !isCurrent(session)) {
+                null
+            } else {
+                session.scoringBuffer.takeBatch(MAX_SCORING_SAMPLES_PER_MESSAGE)
+            }
+        } ?: return
+
+        val webSocket = session.socket ?: return
+        val accelerations = org.json.JSONArray()
+        batch.samples.forEach { sample ->
+            accelerations.put(
+                org.json.JSONArray()
+                    .put(sample.x)
+                    .put(sample.y)
+                    .put(sample.z),
+            )
+        }
+        val message = JSONObject()
+            .put(
+                "root",
+                JSONObject()
+                    .put("__class", "JD_PhoneScoringData")
+                    .put("accelData", accelerations)
+                    .put("timeStamp", batch.timestamp),
+            )
+
+        if (!webSocket.send(message.toString())) {
+            failSession(session, "Could not send motion scoring data.")
         }
     }
 
@@ -203,6 +289,7 @@ class FastPairingClient(
     private fun failSession(session: Session, reason: String) {
         if (!removeSession(session)) return
         session.handshakeTimeout?.cancel(true)
+        stopScoring(session)
         session.socket?.cancel()
         onStateChanged(session.deviceId, reason)
     }
@@ -210,6 +297,7 @@ class FastPairingClient(
     private fun finishSession(session: Session, reason: String) {
         if (!removeSession(session)) return
         session.handshakeTimeout?.cancel(true)
+        stopScoring(session)
         onStateChanged(session.deviceId, reason)
     }
 
@@ -243,5 +331,7 @@ class FastPairingClient(
     private companion object {
         const val CONNECT_TIMEOUT_SECONDS = 10L
         const val HANDSHAKE_TIMEOUT_SECONDS = 20L
+        const val MAX_SCORING_SAMPLES_PER_MESSAGE = 10
+        const val SCORING_FRAME_MILLIS = 45L
     }
 }

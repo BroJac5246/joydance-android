@@ -457,17 +457,21 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
         }
 
         hidAccess?.close()
-        hidAccess = AndroidHidAccess(this) { status, devices ->
-            runOnUiThread {
-                hidStatus = status
-                val connectedIds = devices.mapTo(mutableSetOf()) { it.uniqueId }
-                (hidControllers.map { it.uniqueId } - connectedIds).forEach { removedId ->
-                    pairingClient.disconnect(removedId)
-                    pairingStatuses = pairingStatuses - removedId
+        hidAccess = AndroidHidAccess(
+            context = this,
+            onStateChanged = { status, devices ->
+                runOnUiThread {
+                    hidStatus = status
+                    val connectedIds = devices.mapTo(mutableSetOf()) { it.uniqueId }
+                    (hidControllers.map { it.uniqueId } - connectedIds).forEach { removedId ->
+                        pairingClient.disconnect(removedId)
+                        pairingStatuses = pairingStatuses - removedId
+                    }
+                    hidControllers = devices
                 }
-                hidControllers = devices
-            }
-        }.also { it.start() }
+            },
+            onMotionSamples = pairingClient::addMotionSamples,
+        ).also { it.start() }
     }
 
     private fun refreshControllers() {

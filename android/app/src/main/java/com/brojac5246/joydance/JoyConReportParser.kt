@@ -10,26 +10,54 @@ data class JoyConMotionSample(
     val gyroX: Double,
     val gyroY: Double,
     val gyroZ: Double,
+) {
+    val scoringAcceleration get() = JoyConAcceleration(
+        x = accelerationX,
+        y = accelerationY,
+        z = accelerationZ,
+    )
+}
+
+data class JoyConAcceleration(
+    val x: Double,
+    val y: Double,
+    val z: Double,
 )
 
 object JoyConReportParser {
-    fun motionSample(reportId: Int, reportData: ByteArray): JoyConMotionSample? {
-        if (reportId != 0x30 || reportData.size < 48) return null
+    fun motionSamples(
+        reportId: Int,
+        reportData: ByteArray,
+        isLeft: Boolean,
+    ): List<JoyConMotionSample> {
+        if (reportId != 0x30 || reportData.size < 48) return emptyList()
 
         val data = ByteBuffer.wrap(reportData).order(ByteOrder.LITTLE_ENDIAN)
-        return JoyConMotionSample(
-            accelerationX = data.getShort(12).toDouble() * 0.000244,
-            accelerationY = data.getShort(14).toDouble() * 0.000244,
-            accelerationZ = data.getShort(16).toDouble() * 0.000244,
-            gyroX = data.getShort(18).toDouble() * 0.06103,
-            gyroY = data.getShort(20).toDouble() * 0.06103,
-            gyroZ = data.getShort(22).toDouble() * 0.06103,
-        )
+        return (0..2).map { sample ->
+            val offset = FIRST_SAMPLE_OFFSET + sample * SAMPLE_SIZE
+            JoyConMotionSample(
+                accelerationX = data.getShort(offset).toDouble() * ACCELERATION_SCALE,
+                accelerationY = data.getShort(offset + 2).toDouble() *
+                    ACCELERATION_SCALE * if (isLeft) 1 else -1,
+                accelerationZ = data.getShort(offset + 4).toDouble() *
+                    ACCELERATION_SCALE * if (isLeft) 1 else -1,
+                gyroX = data.getShort(offset + 6).toDouble() * GYRO_SCALE,
+                gyroY = data.getShort(offset + 8).toDouble() * GYRO_SCALE,
+                gyroZ = data.getShort(offset + 10).toDouble() * GYRO_SCALE,
+            )
+        }
     }
 
-    fun reportPreview(reportId: Int, reportData: ByteArray): String {
+    fun motionSample(
+        reportId: Int,
+        reportData: ByteArray,
+        isLeft: Boolean = true,
+    ): JoyConMotionSample? =
+        motionSamples(reportId, reportData, isLeft).firstOrNull()
+
+    fun reportPreview(reportId: Int, reportData: ByteArray, isLeft: Boolean = true): String {
         val prefix = reportData.take(10).joinToString(" ") { "%02X".format(it) }
-        val motion = motionSample(reportId, reportData)
+        val motion = motionSample(reportId, reportData, isLeft)
         return if (motion == null) {
             "Report 0x%02X (%d bytes): %s".format(reportId, reportData.size, prefix)
         } else {
@@ -45,4 +73,9 @@ object JoyConReportParser {
                 )
         }
     }
+
+    private const val FIRST_SAMPLE_OFFSET = 12
+    private const val SAMPLE_SIZE = 12
+    private const val ACCELERATION_SCALE = 0.000244
+    private const val GYRO_SCALE = 0.06103
 }
